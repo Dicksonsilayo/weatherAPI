@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Exceptions\WeatherApiException;
 use App\Services\WeatherService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -11,7 +12,7 @@ class WeatherController extends Controller
     protected WeatherService $weatherService;
 
     /**
-     * Inject WeatherService into the controller.
+     * Inject WeatherService.
      */
     public function __construct(WeatherService $weatherService)
     {
@@ -19,52 +20,67 @@ class WeatherController extends Controller
     }
 
     /**
-     * Retrieve weather information for a requested city.
+     * Retrieve weather information for a city.
      */
     public function index(Request $request): JsonResponse
     {
-        // Validate incoming request.
+        // Validate the incoming request.
         $validated = $request->validate([
             'city' => ['required', 'string', 'min:2', 'max:100'],
         ]);
 
-        // Retrieve city from request.
-        $city = $validated['city'];
+        $city = trim($validated['city']);
 
-        // Fetch weather information.
-        $weather = $this->weatherService->getWeather($city);
+        try {
 
-        // Extract current weather conditions.
-        $current = $weather['currentConditions'] ?? [];
+            // Retrieve weather information.
+            $weather = $this->weatherService->getWeather($city);
 
-        // Return structured JSON response.
-        return response()->json([
-            'success' => true,
-            'message' => 'Weather information retrieved successfully.',
+            $current = $weather['currentConditions'];
 
-            'data' => [
-                'city' => $weather['resolvedAddress'] ?? $city,
+            return response()->json([
+                'success' => true,
 
-                'temperature' => $current['temp'] ?? null,
+                'message' => 'Weather information retrieved successfully.',
 
-                'feels_like' => $current['feelslike'] ?? null,
+                'data' => [
+                    'city' => $weather['resolvedAddress'] ?? $city,
 
-                'humidity' => $current['humidity'] ?? null,
+                    'temperature' => $current['temp'] ?? null,
 
-                'conditions' => $current['conditions'] ?? null,
+                    'feels_like' => $current['feelslike'] ?? null,
 
-                'wind_speed' => $current['windspeed'] ?? null,
+                    'humidity' => $current['humidity'] ?? null,
 
-                'pressure' => $current['pressure'] ?? null,
+                    'conditions' => $current['conditions'] ?? null,
 
-                'visibility' => $current['visibility'] ?? null,
+                    'wind_speed' => $current['windspeed'] ?? null,
 
-                'uv_index' => $current['uvindex'] ?? null,
+                    'pressure' => $current['pressure'] ?? null,
 
-                'datetime' => $current['datetime'] ?? null,
+                    'visibility' => $current['visibility'] ?? null,
 
-                'timezone' => $weather['timezone'] ?? null,
-            ],
-        ], 200);
+                    'uv_index' => $current['uvindex'] ?? null,
+
+                    'datetime' => $current['datetime'] ?? null,
+
+                    'timezone' => $weather['timezone'] ?? null,
+                ],
+
+            ], 200);
+
+        } catch (WeatherApiException $exception) {
+
+            return response()->json([
+
+                'success' => false,
+
+                'message' => $exception->getMessage(),
+
+                'data' => null,
+
+            ], $exception->getHttpStatus());
+
+        }
     }
 }
