@@ -33,6 +33,10 @@ return [
             'bot_user_oauth_token' => env('SLACK_BOT_USER_OAUTH_TOKEN'),
             'channel' => env('SLACK_BOT_USER_DEFAULT_CHANNEL'),
         ],
+        'visual_crossing' => [
+            'api_key' => env('VISUAL_CROSSING_API_KEY'),
+            'base_url' => env('VISUAL_CROSSING_BASE_URL'),
+        ],
     ],
 
 ];
