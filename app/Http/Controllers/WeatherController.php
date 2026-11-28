@@ -2,30 +2,69 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\WeatherService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class WeatherController extends Controller
 {
-    /**
-     * Return hardcoded weather information.
-     */
-    public function index(): JsonResponse
-    {
-        $weather = [
-            'city' => 'Dar es Salaam',
-            'country' => 'Tanzania',
-            'temperature' => 29.5,
-            'feels_like' => 33.0,
-            'humidity' => 75,
-            'conditions' => 'Partially cloudy',
-            'wind_speed' => 12.0,
-        ];
+    protected WeatherService $weatherService;
 
+    /**
+     * Inject WeatherService into the controller.
+     */
+    public function __construct(WeatherService $weatherService)
+    {
+        $this->weatherService = $weatherService;
+    }
+
+    /**
+     * Retrieve weather information for a requested city.
+     */
+    public function index(Request $request): JsonResponse
+    {
+        // Validate incoming request.
+        $validated = $request->validate([
+            'city' => ['required', 'string', 'min:2', 'max:100'],
+        ]);
+
+        // Retrieve city from request.
+        $city = $validated['city'];
+
+        // Fetch weather information.
+        $weather = $this->weatherService->getWeather($city);
+
+        // Extract current weather conditions.
+        $current = $weather['currentConditions'] ?? [];
+
+        // Return structured JSON response.
         return response()->json([
             'success' => true,
             'message' => 'Weather information retrieved successfully.',
-            'data' => $weather,
+
+            'data' => [
+                'city' => $weather['resolvedAddress'] ?? $city,
+
+                'temperature' => $current['temp'] ?? null,
+
+                'feels_like' => $current['feelslike'] ?? null,
+
+                'humidity' => $current['humidity'] ?? null,
+
+                'conditions' => $current['conditions'] ?? null,
+
+                'wind_speed' => $current['windspeed'] ?? null,
+
+                'pressure' => $current['pressure'] ?? null,
+
+                'visibility' => $current['visibility'] ?? null,
+
+                'uv_index' => $current['uvindex'] ?? null,
+
+                'datetime' => $current['datetime'] ?? null,
+
+                'timezone' => $weather['timezone'] ?? null,
+            ],
         ], 200);
     }
 }
