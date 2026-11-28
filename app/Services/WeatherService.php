@@ -17,130 +17,131 @@ class WeatherService
      *
      * @throws WeatherApiException
      */
-    public function getWeather(string $city): array
-    {
-        $city = trim($city);
+ public function getWeather(string $city): array
+{
+    $city = trim($city);
 
-        // Generate a unique cache key for each city.
-        $cacheKey = 'weather:current:' . sha1(
-            mb_strtolower($city)
-        );
+    $cache = Cache::store('redis');
 
-        // Check Redis first.
-        // If the data is missing, execute the callback
-        // and cache its successful result for 30 minutes.
-        return Cache::store('redis')->remember(
-            $cacheKey,
-            now()->addMinutes(30),
-            function () use ($city): array {
+    // Generate a unique cache key for each city.
+    $cacheKey = 'weather:current:' . sha1(
+        mb_strtolower($city)
+    );
 
-                $apiKey = config('services.visual_crossing.api_key');
+    // Check whether the requested city exists in Redis.
+    $cachedWeather = $cache->get($cacheKey);
 
-                $baseUrl = config('services.visual_crossing.base_url');
+    // CACHE HIT
+    if ($cachedWeather !== null) {
 
-                // Verify API configuration.
-                if (empty($baseUrl) || empty($apiKey)) {
+        Log::info('Weather cache HIT.', [
+            'city' => $city,
+            'cache_key' => $cacheKey,
+        ]);
 
-                    Log::critical(
-                        'Visual Crossing configuration is missing.'
-                    );
+        return $cachedWeather;
+    }
 
-                    throw new WeatherApiException(
-                        'Weather service is not properly configured.',
-                        500
-                    );
-                }
+    // CACHE MISS
+    Log::info('Weather cache MISS.', [
+        'city' => $city,
+        'cache_key' => $cacheKey,
+    ]);
 
-                // Build the API URL.
-                $url = rtrim($baseUrl, '/') . '/' . rawurlencode($city);
+    $apiKey = config('services.visual_crossing.api_key');
 
-                try {
+    $baseUrl = config('services.visual_crossing.base_url');
 
-                    // Send request to Visual Crossing.
-                    $response = Http::acceptJson()
-                        ->timeout(15)
-                        ->get($url, [
-                            'key' => $apiKey,
-                            'unitGroup' => 'metric',
-                            'include' => 'current',
-                            'contentType' => 'json',
-                        ]);
+    if (empty($baseUrl) || empty($apiKey)) {
 
-                    // Handle unsuccessful responses.
-                    if ($response->failed()) {
+        Log::critical('Visual Crossing configuration is missing.');
 
-                        $externalStatus = $response->status();
-
-                        Log::warning(
-                            'Visual Crossing API request failed.',
-                            [
-                                'city' => $city,
-                                'external_status' => $externalStatus,
-                            ]
-                        );
-
-                        // Map external API errors to our API responses.
-                        $httpStatus = match ($externalStatus) {
-
-                            400 => 422,
-
-                            401 => 502,
-
-                            429 => 503,
-
-                            404 => 502,
-
-                            default => 502,
-                        };
-
-                        throw new WeatherApiException(
-                            'Unable to retrieve weather information at the moment.',
-                            $httpStatus
-                        );
-                    }
-
-                    // Convert response into an array.
-                    $weather = $response->json();
-
-                    // Validate the returned weather structure.
-                    if (
-                        !is_array($weather) ||
-                        !isset($weather['currentConditions']) ||
-                        !is_array($weather['currentConditions'])
-                    ) {
-
-                        Log::error(
-                            'Invalid response received from Visual Crossing.',
-                            [
-                                'city' => $city,
-                            ]
-                        );
-
-                        throw new WeatherApiException(
-                            'Invalid weather data received from the weather provider.',
-                            502
-                        );
-                    }
-
-                    // Return data so Laravel can cache it.
-                    return $weather;
-
-                } catch (ConnectionException $exception) {
-
-                    Log::error(
-                        'Unable to connect to Visual Crossing API.',
-                        [
-                            'city' => $city,
-                            'error' => $exception->getMessage(),
-                        ]
-                    );
-
-                    throw new WeatherApiException(
-                        'Weather service is currently unavailable. Please try again later.',
-                        503
-                    );
-                }
-            }
+        throw new WeatherApiException(
+            'Weather service is not properly configured.',
+            500
         );
     }
+
+    $url = rtrim($baseUrl, '/') . '/' . rawurlencode($city);
+
+    try {
+
+        $response = Http::acceptJson()
+            ->timeout(15)
+            ->get($url, [
+                'key' => $apiKey,
+                'unitGroup' => 'metric',
+                'include' => 'current',
+                'contentType' => 'json',
+            ]);
+
+        if ($response->failed()) {
+
+            $externalStatus = $response->status();
+
+            Log::warning('Visual Crossing API request failed.', [
+                'city' => $city,
+                'external_status' => $externalStatus,
+            ]);
+
+            $httpStatus = match ($externalStatus) {
+                400 => 422,
+                401 => 502,
+                429 => 503,
+                404 => 502,
+                default => 502,
+            };
+
+            throw new WeatherApiException(
+                'Unable to retrieve weather information at the moment.',
+                $httpStatus
+            );
+        }
+
+        $weather = $response->json();
+
+        if (
+            !is_array($weather) ||
+            !isset($weather['currentConditions']) ||
+            !is_array($weather['currentConditions'])
+        ) {
+
+            Log::error('Invalid response received from Visual Crossing.', [
+                'city' => $city,
+            ]);
+
+            throw new WeatherApiException(
+                'Invalid weather data received from the weather provider.',
+                502
+            );
+        }
+
+        // Save successful weather data in Redis for 30 minutes.
+        $cache->put(
+            $cacheKey,
+            $weather,
+            now()->addMinutes(30)
+        );
+
+        Log::info('Weather successfully cached in Redis.', [
+            'city' => $city,
+            'cache_key' => $cacheKey,
+            'expires_in_minutes' => 30,
+        ]);
+
+        return $weather;
+
+    } catch (ConnectionException $exception) {
+
+        Log::error('Unable to connect to Visual Crossing API.', [
+            'city' => $city,
+            'error' => $exception->getMessage(),
+        ]);
+
+        throw new WeatherApiException(
+            'Weather service is currently unavailable. Please try again later.',
+            503
+        );
+    }
+}
 }
